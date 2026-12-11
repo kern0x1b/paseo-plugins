@@ -12,15 +12,17 @@ function tag(text) {
 function createFakePaseo({ archived = [], missing = [], broken = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-kit-paseo-"));
   const calls = path.join(directory, "calls.json");
+  const lastArgv = path.join(directory, "last-argv.json");
   const bin = path.join(directory, "paseo");
   fs.writeFileSync(
     bin,
-    `#!/bin/sh\nif [ "$1" = inspect ]; then\n  ${broken ? 'echo "sh: paseo: command not found" >&2; exit 127' : ":"}\n  case " ${missing.join(" ")} " in *" $2 "*) echo '{"error":{"code":"AGENT_NOT_FOUND"}}'; exit 1;; esac\n  case " ${archived.join(" ")} " in *" $2 "*) echo '{"Archived":true}';; *) echo '{"Archived":false}';; esac\n  exit 0\nfi\nprintf '%s\\0' "$2" "$3" >> "${calls}"\n`,
+    `#!/bin/sh\nif [ "$1" = inspect ]; then\n  ${broken ? 'echo "sh: paseo: command not found" >&2; exit 127' : ":"}\n  case " ${missing.join(" ")} " in *" $2 "*) echo '{"error":{"code":"AGENT_NOT_FOUND"}}'; exit 1;; esac\n  case " ${archived.join(" ")} " in *" $2 "*) echo '{"Archived":true}';; *) echo '{"Archived":false}';; esac\n  exit 0\nfi\nprintf '%s\\0' "$2" "$3" >> "${calls}"\nprintf '%s\\0' "$@" > "${lastArgv}"\n`,
   );
   fs.chmodSync(bin, 0o755);
   return {
     bin,
     readCalls: () => fs.readFileSync(calls, "utf8").split("\0").slice(0, -1),
+    readLastArgv: () => fs.readFileSync(lastArgv, "utf8").split("\0").slice(0, -1),
   };
 }
 
@@ -63,6 +65,23 @@ describe("BaseEventDispatcher", () => {
     const result = await dispatcher.dispatch({ text: "hi" });
     assert.equal(result.type, "specific_agent");
     assert.deepEqual(paseo.readCalls(), ["agent-s", tag("hi")]);
+  });
+
+  it("sends with queue behavior so an active coordinator turn is not interrupted", async () => {
+    const paseo = createFakePaseo();
+    const dispatcher = new TestDispatcher({
+      registry: registryWith({ coordinator: "agent-c" }),
+      config: { paseoBin: paseo.bin },
+    });
+    await dispatcher.dispatch({ text: "hi" });
+    assert.deepEqual(paseo.readLastArgv(), [
+      "send",
+      "agent-c",
+      tag("hi"),
+      "--behavior",
+      "queue",
+      "--no-wait",
+    ]);
   });
 
   it("sends the channel event to the coordinator when no subscription matches", async () => {

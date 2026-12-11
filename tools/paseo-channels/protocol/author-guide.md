@@ -43,7 +43,7 @@ platform event ─► Layer 1 filter ─► subscription match? ─yes─► pla
    to the receiver session.
 4. **Resolve the receiver session**: the ID set by `set-coordinator`, then the `coordinatorAgentId` field of the adapter's
    config. With none, return `routed: false` and log it. Never throw.
-5. **Deliver** with `paseo send <agent-id> <text> --no-wait`, through `execFile` with an argument array. Do not
+5. **Deliver** with `paseo send <agent-id> <text> --behavior queue --no-wait`, through `execFile` with an argument array. Do not
    build a shell string from event text.
 
 ## 3. The event

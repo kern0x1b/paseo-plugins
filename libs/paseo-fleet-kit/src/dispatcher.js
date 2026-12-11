@@ -103,7 +103,14 @@ export class BaseEventDispatcher {
       return { success: false, error: err.message };
     }
     try {
-      const { stdout, stderr } = await execFileAsync(paseoBin, ["send", agentId, text, "--no-wait"]);
+      const { stdout, stderr } = await execFileAsync(paseoBin, [
+        "send",
+        agentId,
+        text,
+        "--behavior",
+        "queue",
+        "--no-wait",
+      ]);
       return { success: true, stdout: stdout.trim(), stderr: stderr.trim() };
     } catch (err) {
       return { success: false, error: err.message };

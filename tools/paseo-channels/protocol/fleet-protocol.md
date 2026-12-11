@@ -54,7 +54,7 @@ An adapter renders the event as a tag and sends it to the receiver session:
 - A batch is the tags one after another, separated by a blank line. It has no header.
 
 ```bash
-paseo send <receiver_agent_id> '<channel ...>...</channel>' --no-wait
+paseo send <receiver_agent_id> '<channel ...>...</channel>' --behavior queue --no-wait
 ```
 
 ## 3. Snapshot
