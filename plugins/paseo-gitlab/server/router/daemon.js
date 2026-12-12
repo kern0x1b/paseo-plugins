@@ -5,6 +5,7 @@ import { GitLabEventDispatcher } from "./dispatcher.js";
 import { SubscriptionRegistry } from "./subscriptions.js";
 import { loadConfig } from "./config.js";
 import { HealthMonitor } from "./health.js";
+import { WatchWindow } from "./watch-window.js";
 
 const daemonState = createDaemonStateStore({ routerName: "gitlab-router", processMarker: "gitlab" });
 
@@ -16,6 +17,7 @@ const OTHERS_BODY_CHARS = 300;
 const FINISHED_PIPELINE_STATUSES = new Set(["failed", "success", "canceled"]);
 const INIT_RETRY_MAX_MS = 5 * 60 * 1000;
 const MAX_RESUME_AGE_MS = 24 * 60 * 60 * 1000;
+const MERGE_REQUEST_PIPELINES_PER_MR = 5;
 const APPROVAL_NOTE_ACTIONS = new Map([
   ["approved this merge request", "approved"],
   ["unapproved this merge request", "unapproved"],
@@ -68,7 +70,8 @@ export class GitLabDaemon {
     this.dryRun = dryRun;
     this.scope = scope;
     this.stateFile = stateFile;
-    const previousPollAt = daemonState.readState(stateFile)?.lastPollAt;
+    const previousState = daemonState.readState(stateFile);
+    const previousPollAt = previousState?.lastPollAt;
     this.resumeFrom =
       previousPollAt && Date.now() - Date.parse(previousPollAt) < MAX_RESUME_AGE_MS ? previousPollAt : null;
     this.dispatcher =
@@ -99,13 +102,12 @@ export class GitLabDaemon {
     this.pipelineStatuses = new Map();
     this.pipelinesBaselined = false;
     this.currentUser = null;
-    this.relevantMrIids = new Set();
-    this.relevantIssueIids = new Set();
+    this.watchedMrs = new WatchWindow(previousState?.watchedMrs);
+    this.watchedIssues = new WatchWindow(previousState?.watchedIssues);
     this.lastRelevantRefreshAt = 0;
     this.health = health;
     this.initRetryMs = initRetryMs;
     this.failingSourcesThisStreak = new Set();
-    this.relevantMrDetails = new Map();
     this.seenApprovalNoteIds = new Set();
     this.approvalsSince = this.resumeFrom || new Date().toISOString();
   }
@@ -121,6 +123,8 @@ export class GitLabDaemon {
         baseIntervalMs: this.baseIntervalMs,
         workHoursOnly: this.workHoursOnly,
         updatedAt: new Date().toISOString(),
+        watchedMrs: this.watchedMrs.serialize(),
+        watchedIssues: this.watchedIssues.serialize(),
       },
       this.stateFile,
     );
@@ -184,39 +188,34 @@ export class GitLabDaemon {
         this.client.getOpenedIssues({ assigneeUsername: username }),
       ]);
 
-      const newMrIids = new Set();
-      const newMrDetails = new Map();
+      const listedMrs = new Map();
       for (const list of [authoredMrs, assignedMrs, reviewerMrs]) {
         if (Array.isArray(list)) {
-          for (const mr of list) {
-            newMrIids.add(Number(mr.iid));
-            newMrDetails.set(Number(mr.iid), { title: mr.title, webUrl: mr.web_url });
-          }
+          for (const mr of list) listedMrs.set(Number(mr.iid), { title: mr.title, webUrl: mr.web_url });
         }
       }
 
-      const newIssueIids = new Set();
+      const listedIssues = new Map();
       for (const list of [authoredIssues, assignedIssues]) {
         if (Array.isArray(list)) {
-          for (const issue of list) newIssueIids.add(Number(issue.iid));
+          for (const issue of list) listedIssues.set(Number(issue.iid), {});
         }
       }
 
-      this.relevantMrIids = newMrIids;
-      this.relevantMrDetails = newMrDetails;
-      this.relevantIssueIids = newIssueIids;
       this.lastRelevantRefreshAt = Date.now();
+      this.watchedMrs.record(listedMrs, this.lastRelevantRefreshAt);
+      this.watchedIssues.record(listedIssues, this.lastRelevantRefreshAt);
 
       const mrList =
-        Array.from(this.relevantMrIids)
+        Array.from(listedMrs.keys())
           .map((id) => `!${id}`)
           .join(", ") || "none";
       const issueList =
-        Array.from(this.relevantIssueIids)
+        Array.from(listedIssues.keys())
           .map((id) => `#${id}`)
           .join(", ") || "none";
       log(
-        `[GitLab Daemon] Cached relevant targets: ${this.relevantMrIids.size} MRs (${mrList}), ${this.relevantIssueIids.size} Issues (${issueList})`,
+        `[GitLab Daemon] Cached relevant targets: ${listedMrs.size} MRs (${mrList}), ${listedIssues.size} Issues (${issueList})`,
       );
       return { success: true, source: "relevantTargets" };
     } catch (err) {
@@ -328,10 +327,7 @@ export class GitLabDaemon {
       if (this.happenedBeforeResume(e.created_at)) this.seenEventIds.add(e.id);
     }
 
-    const initialPipelines = await this.client.getPipelines({
-      username: this.currentUser?.username || undefined,
-      perPage: 20,
-    });
+    const initialPipelines = await this.fetchPipelines();
     for (const p of initialPipelines) {
       this.pipelineStatuses.set(p.id, p.status);
     }
@@ -387,7 +383,7 @@ export class GitLabDaemon {
       const events = await this.fetchNewProjectEvents();
       const hasUnknownMergeRequest = events.some((ev) => {
         const mrIid = this.mergeRequestIidOf(ev);
-        return mrIid && !this.relevantMrIids.has(mrIid);
+        return mrIid && !this.watchedMrs.has(mrIid);
       });
       if (hasUnknownMergeRequest) {
         const refresh = await this.refreshRelevantItems();
@@ -397,6 +393,11 @@ export class GitLabDaemon {
         this.rememberSeen(this.seenEventIds, ev.id);
 
         if (ev.author_username === this.currentUser?.username) {
+          continue;
+        }
+        // checkApprovals sends each approval from its MR note, with a link and its revocations.
+        // The project event repeats the approval without a link, so it is skipped for my scope.
+        if (this.scope !== "others" && ev.action_name === "approved" && ev.target_type === "MergeRequest") {
           continue;
         }
 
@@ -424,8 +425,8 @@ export class GitLabDaemon {
         const mentionsMe = Boolean(
           myUsername && (body.includes(`@${myUsername}`) || body.includes(myUsername)),
         );
-        const isMyMr = Boolean(mrIid && this.relevantMrIids.has(Number(mrIid)));
-        const isMyIssue = Boolean(issueIid && this.relevantIssueIids.has(Number(issueIid)));
+        const isMyMr = Boolean(mrIid && this.watchedMrs.has(Number(mrIid)));
+        const isMyIssue = Boolean(issueIid && this.watchedIssues.has(Number(issueIid)));
 
         const isWatched = this.registry
           .list()
@@ -471,13 +472,13 @@ export class GitLabDaemon {
   async checkApprovals() {
     try {
       const notesByMr = await Promise.all(
-        Array.from(this.relevantMrIids).map(async (mrIid) => ({
+        this.watchedMrs.iids().map(async (mrIid) => ({
           mrIid,
           notes: await this.client.getMergeRequestNotes({ mrIid, perPage: 100 }),
         })),
       );
       for (const { mrIid, notes } of notesByMr) {
-        const details = this.relevantMrDetails.get(mrIid);
+        const details = this.watchedMrs.details(mrIid);
         for (const note of notes) {
           const actionName = APPROVAL_NOTE_ACTIONS.get(note.body);
           if (!note.system || !actionName) continue;
@@ -511,12 +512,29 @@ export class GitLabDaemon {
     }
   }
 
+  // My own pipelines, plus the pipelines of every watched merge request whoever started them:
+  // the merge bot runs the pipelines of a merge request that is assigned to it.
+  async fetchPipelines() {
+    const mine = await this.client.getPipelines({
+      username: this.currentUser?.username || undefined,
+      perPage: 20,
+    });
+    const onWatchedMrs = await Promise.all(
+      this.watchedMrs.iids().map((mrIid) =>
+        this.client.getPipelines({
+          ref: `refs/merge-requests/${mrIid}/head`,
+          perPage: MERGE_REQUEST_PIPELINES_PER_MR,
+        }),
+      ),
+    );
+    const pipelinesById = new Map();
+    for (const pipe of [...mine, ...onWatchedMrs.flat()]) pipelinesById.set(pipe.id, pipe);
+    return Array.from(pipelinesById.values());
+  }
+
   async checkPipelines() {
     try {
-      const pipelines = await this.client.getPipelines({
-        username: this.currentUser?.username || undefined,
-        perPage: 20,
-      });
+      const pipelines = await this.fetchPipelines();
       for (const pipe of pipelines) {
         const prevStatus = this.pipelineStatuses.get(pipe.id);
         this.pipelineStatuses.set(pipe.id, pipe.status);

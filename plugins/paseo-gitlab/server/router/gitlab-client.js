@@ -129,11 +129,13 @@ export class GitLabClient {
     projectId = this.defaultProjectId,
     scope = null,
     username = null,
+    ref = null,
     perPage = 10,
   } = {}) {
     const params = { per_page: perPage };
     if (scope) params.scope = scope;
     if (username) params.username = username;
+    if (ref) params.ref = ref;
     const path = projectId ? `projects/${encodeURIComponent(projectId)}/pipelines` : "pipelines";
     return await this.request(path, {
       params,

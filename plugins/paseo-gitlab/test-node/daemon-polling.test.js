@@ -30,7 +30,14 @@ function tempStateFile(state) {
   return file;
 }
 
-function makeDaemon({ client, sendToPaseo, initRetryMs, scope, stateFile = tempStateFile() }) {
+function makeDaemon({
+  client,
+  sendToPaseo,
+  initRetryMs,
+  scope,
+  stateFile = tempStateFile(),
+  watchMrs = true,
+}) {
   const registry = tempRegistry();
   const dispatcher = new GitLabEventDispatcher({
     registry,
@@ -52,7 +59,12 @@ function makeDaemon({ client, sendToPaseo, initRetryMs, scope, stateFile = tempS
     stateFile,
   });
   daemon.currentUser = { username: "me" };
-  daemon.relevantMrIids = new Set([7]);
+  if (watchMrs) {
+    daemon.watchedMrs.record(
+      new Map([[7, { title: "My MR", webUrl: "https://gitlab.example/mr/7" }]]),
+      Date.now(),
+    );
+  }
   return { daemon, sent };
 }
 
@@ -348,7 +360,6 @@ test("an approval and an unapproval of my merge request are sent once each, and 
     },
   };
   const { daemon, sent } = makeDaemon({ client });
-  daemon.relevantMrDetails = new Map([[7, { title: "My MR", webUrl: "https://gitlab.example/mr/7" }]]);
   daemon.approvalsSince = "2026-12-11T00:00:00.000Z";
 
   await daemon.checkApprovals();
@@ -366,4 +377,235 @@ test("an approval and an unapproval of my merge request are sent once each, and 
   assert.ok(!sent[0].includes("fake"), "a human comment with the same text is not an approval");
   assert.ok(!sent[0].includes("@old"), "an approval before the router started is not sent");
   assert.ok(!sent[0].includes("@me"), "my own approval is not sent");
+});
+
+test("the merge of my merge request is sent once, when the merge bot merged it after it left my lists", async (t) => {
+  let assignedToMe = true;
+  const client = {
+    async getOpenedMergeRequests({ assigneeUsername }) {
+      return assignedToMe && assigneeUsername === "me"
+        ? [{ iid: 7, title: "My MR", web_url: "https://gitlab.example/mr/7" }]
+        : [];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
+    async getProjectEvents() {
+      return [
+        {
+          id: 50,
+          action_name: "accepted",
+          author_username: "merge.bot",
+          target_type: "MergeRequest",
+          target_iid: 7,
+          target_title: "My MR",
+        },
+      ];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client, watchMrs: false });
+  await daemon.refreshRelevantItems();
+  assignedToMe = false;
+  const twoHoursLater = Date.now() + 2 * 60 * 60 * 1000;
+  t.mock.method(Date, "now", () => twoHoursLater);
+  await daemon.refreshRelevantItems();
+
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].split("<channel ").length - 1, 1);
+  assert.match(sent[0], /!7 accepted by @merge\.bot: My MR/);
+});
+
+test("a merge request I was listed on before a restart still routes its merge after the restart", async () => {
+  const stateFile = tempStateFile();
+  const listedBeforeRestart = {
+    async getOpenedMergeRequests({ assigneeUsername }) {
+      return assigneeUsername === "me"
+        ? [{ iid: 7, title: "My MR", web_url: "https://gitlab.example/mr/7" }]
+        : [];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
+  };
+  const before = makeDaemon({ client: listedBeforeRestart, watchMrs: false, stateFile });
+  await before.daemon.refreshRelevantItems();
+  before.daemon.saveState();
+
+  const merged = {
+    id: 51,
+    action_name: "accepted",
+    author_username: "merge.bot",
+    target_type: "MergeRequest",
+    target_iid: 7,
+    target_title: "My MR",
+  };
+  const afterRestart = makeDaemon({
+    client: {
+      async getOpenedMergeRequests() {
+        return [];
+      },
+      async getOpenedIssues() {
+        return [];
+      },
+      async getProjectEvents() {
+        return [merged];
+      },
+    },
+    watchMrs: false,
+    stateFile,
+  });
+  await afterRestart.daemon.checkEvents();
+  await afterRestart.daemon.deliverQueuedEvents();
+
+  assert.equal(afterRestart.sent.length, 1);
+  assert.match(afterRestart.sent[0], /!7 accepted by @merge\.bot: My MR/);
+});
+
+test("an approval that the project event and its system note both describe is sent once, with its link", async () => {
+  const client = {
+    async getProjectEvents() {
+      return [
+        {
+          id: 60,
+          action_name: "approved",
+          author_username: "artem",
+          target_type: "MergeRequest",
+          target_iid: 7,
+          target_title: "My MR",
+        },
+      ];
+    },
+    async getMergeRequestNotes() {
+      return [
+        {
+          id: 2,
+          system: true,
+          body: "approved this merge request",
+          author: { username: "artem" },
+          created_at: "2026-12-12T11:00:00.000Z",
+        },
+      ];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client });
+  daemon.approvalsSince = "2026-12-12T10:00:00.000Z";
+
+  await daemon.checkEvents();
+  await daemon.checkApprovals();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].split("<channel ").length - 1, 1);
+  assert.match(sent[0], /kind="approved"/);
+  assert.ok(sent[0].includes("https://gitlab.example/mr/7#note_2"));
+});
+
+test("the others daemon sends approvals from the project events, because it reads no notes", async () => {
+  const client = {
+    async getProjectEvents() {
+      return [
+        {
+          id: 61,
+          action_name: "approved",
+          author_username: "artem",
+          target_type: "MergeRequest",
+          target_iid: 999,
+          target_title: "Their MR",
+        },
+      ];
+    },
+    async getOpenedMergeRequests() {
+      return [];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client, scope: "others" });
+
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /scope="others"/);
+  assert.match(sent[0], /!999 approved by @artem: Their MR/);
+});
+
+test("a failing pipeline that the merge bot started on my merge request is sent", async () => {
+  let pipelines = [];
+  const client = {
+    async getPipelines({ ref }) {
+      return ref === "refs/merge-requests/7/head" ? pipelines : [];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client });
+
+  pipelines = [
+    {
+      id: 270350,
+      ref: "refs/merge-requests/7/head",
+      status: "running",
+      web_url: "https://gitlab.example/p/1",
+    },
+  ];
+  await daemon.checkPipelines();
+  await daemon.deliverQueuedEvents();
+  assert.equal(sent.length, 0, "a pipeline that is still running is not sent");
+
+  pipelines = [
+    {
+      id: 270350,
+      ref: "refs/merge-requests/7/head",
+      status: "failed",
+      web_url: "https://gitlab.example/p/1",
+    },
+  ];
+  await daemon.checkPipelines();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Pipeline #270350 for !7: running -> failed/);
+});
+
+test("the close of my issue is sent once, after the issue left the open list", async (t) => {
+  let assignedToMe = true;
+  const client = {
+    async getOpenedMergeRequests() {
+      return [];
+    },
+    async getOpenedIssues({ assigneeUsername }) {
+      return assignedToMe && assigneeUsername === "me" ? [{ iid: 25583, title: "My issue" }] : [];
+    },
+    async getProjectEvents() {
+      return [
+        {
+          id: 70,
+          action_name: "closed",
+          author_username: "artem",
+          target_type: "Issue",
+          target_iid: 25583,
+          target_title: "My issue",
+        },
+      ];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client, watchMrs: false });
+  await daemon.refreshRelevantItems();
+  assignedToMe = false;
+  const twoHoursLater = Date.now() + 2 * 60 * 60 * 1000;
+  t.mock.method(Date, "now", () => twoHoursLater);
+  await daemon.refreshRelevantItems();
+
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /#25583 closed by @artem: My issue/);
 });
