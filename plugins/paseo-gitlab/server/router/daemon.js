@@ -16,6 +16,10 @@ const OTHERS_BODY_CHARS = 300;
 const FINISHED_PIPELINE_STATUSES = new Set(["failed", "success", "canceled"]);
 const INIT_RETRY_MAX_MS = 5 * 60 * 1000;
 const MAX_RESUME_AGE_MS = 24 * 60 * 60 * 1000;
+const APPROVAL_NOTE_ACTIONS = new Map([
+  ["approved this merge request", "approved"],
+  ["unapproved this merge request", "unapproved"],
+]);
 
 function log(...args) {
   console.log(new Date().toISOString(), ...args);
@@ -101,6 +105,9 @@ export class GitLabDaemon {
     this.health = health;
     this.initRetryMs = initRetryMs;
     this.failingSourcesThisStreak = new Set();
+    this.relevantMrDetails = new Map();
+    this.seenApprovalNoteIds = new Set();
+    this.approvalsSince = this.resumeFrom || new Date().toISOString();
   }
 
   saveState() {
@@ -178,9 +185,13 @@ export class GitLabDaemon {
       ]);
 
       const newMrIids = new Set();
+      const newMrDetails = new Map();
       for (const list of [authoredMrs, assignedMrs, reviewerMrs]) {
         if (Array.isArray(list)) {
-          for (const mr of list) newMrIids.add(Number(mr.iid));
+          for (const mr of list) {
+            newMrIids.add(Number(mr.iid));
+            newMrDetails.set(Number(mr.iid), { title: mr.title, webUrl: mr.web_url });
+          }
         }
       }
 
@@ -192,6 +203,7 @@ export class GitLabDaemon {
       }
 
       this.relevantMrIids = newMrIids;
+      this.relevantMrDetails = newMrDetails;
       this.relevantIssueIids = newIssueIids;
       this.lastRelevantRefreshAt = Date.now();
 
@@ -363,9 +375,24 @@ export class GitLabDaemon {
     }
   }
 
+  mergeRequestIidOf(ev) {
+    if (ev.note) {
+      return ev.note.noteable_type === "MergeRequest" ? Number(ev.note.noteable_iid) : null;
+    }
+    return ev.target_type === "MergeRequest" ? Number(ev.target_iid) : null;
+  }
+
   async checkEvents() {
     try {
       const events = await this.fetchNewProjectEvents();
+      const hasUnknownMergeRequest = events.some((ev) => {
+        const mrIid = this.mergeRequestIidOf(ev);
+        return mrIid && !this.relevantMrIids.has(mrIid);
+      });
+      if (hasUnknownMergeRequest) {
+        const refresh = await this.refreshRelevantItems();
+        if (!refresh.success) throw refresh.error;
+      }
       for (const ev of events) {
         this.rememberSeen(this.seenEventIds, ev.id);
 
@@ -438,6 +465,49 @@ export class GitLabDaemon {
     } catch (err) {
       logError(`[GitLab Daemon] Error checking project events: ${err.message}`);
       return { success: false, source: "events", error: err };
+    }
+  }
+
+  async checkApprovals() {
+    try {
+      const notesByMr = await Promise.all(
+        Array.from(this.relevantMrIids).map(async (mrIid) => ({
+          mrIid,
+          notes: await this.client.getMergeRequestNotes({ mrIid, perPage: 100 }),
+        })),
+      );
+      for (const { mrIid, notes } of notesByMr) {
+        const details = this.relevantMrDetails.get(mrIid);
+        for (const note of notes) {
+          const actionName = APPROVAL_NOTE_ACTIONS.get(note.body);
+          if (!note.system || !actionName) continue;
+          if (this.seenApprovalNoteIds.has(note.id)) continue;
+          if (Date.parse(note.created_at) <= Date.parse(this.approvalsSince)) continue;
+          const author = note.author?.username || "unknown";
+          if (author === this.currentUser?.username) continue;
+
+          this.rememberSeen(this.seenApprovalNoteIds, note.id);
+          const event = {
+            category: `Merge Request Approval (${actionName})`,
+            actionName,
+            author,
+            targetType: "MergeRequest",
+            targetIid: mrIid,
+            mrIid,
+            issueIid: null,
+            title: details?.title || "",
+            body: "",
+            url: details ? `${details.webUrl}#note_${note.id}` : null,
+            raw: { id: `approval-${note.id}`, note },
+          };
+
+          this.queueEvent(`approval:${note.id}`, event, () => this.seenApprovalNoteIds.delete(note.id));
+        }
+      }
+      return { success: true, source: "approvals" };
+    } catch (err) {
+      logError(`[GitLab Daemon] Error checking approvals: ${err.message}`);
+      return { success: false, source: "approvals", error: err };
     }
   }
 
@@ -617,13 +687,16 @@ export class GitLabDaemon {
     const watchesMine = this.scope !== "others";
     const todosResult = watchesMine ? await this.checkTodos() : { success: true, source: "todos" };
     const eventsResult = await this.checkEvents();
+    const approvalsResult = watchesMine
+      ? await this.checkApprovals()
+      : { success: true, source: "approvals" };
     const pipelinesResult = watchesMine
       ? await this.checkPipelines()
       : { success: true, source: "pipelines" };
     await this.deliverQueuedEvents();
     this.saveState();
 
-    const failures = [refreshResult, todosResult, eventsResult, pipelinesResult].filter(
+    const failures = [refreshResult, todosResult, eventsResult, approvalsResult, pipelinesResult].filter(
       (r) => r && !r.success,
     );
     if (failures.length > 0) {

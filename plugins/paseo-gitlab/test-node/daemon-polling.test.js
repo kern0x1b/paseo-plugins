@@ -199,6 +199,12 @@ test("everyone else's events skip mine and mine skip theirs", async () => {
     async getProjectEvents() {
       return [foreign, commentOnMyMr(31)];
     },
+    async getOpenedMergeRequests() {
+      return [{ iid: 7 }];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
   };
   const others = makeDaemon({ client, scope: "others" });
 
@@ -262,4 +268,102 @@ test("a batch that cannot be dispatched is undone and queued again, and the erro
   assert.deepEqual(undone, ["event:1"]);
   assert.equal(daemon.pendingEvents.length, 1);
   assert.equal(daemon.pendingEvents[0].key, "event:1");
+});
+
+test("a comment on a merge request assigned after the last refresh is sent, not dropped", async () => {
+  const client = {
+    async getProjectEvents() {
+      return [
+        {
+          ...commentOnMyMr(50),
+          note: { noteable_type: "MergeRequest", noteable_iid: 8, body: "claude review" },
+        },
+      ];
+    },
+    async getOpenedMergeRequests() {
+      return [{ iid: 8, title: "New MR", web_url: "https://gitlab.example/mr/8" }];
+    },
+    async getOpenedIssues() {
+      return [];
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client });
+
+  await daemon.checkEvents();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /claude review/);
+});
+
+test("an approval and an unapproval of my merge request are sent once each, and only when they are new", async () => {
+  const notes = [
+    {
+      id: 3,
+      system: true,
+      body: "unapproved this merge request",
+      author: { username: "valentin" },
+      created_at: "2026-12-12T12:00:00.000Z",
+    },
+    {
+      id: 2,
+      system: true,
+      body: "approved this merge request",
+      author: { username: "artem" },
+      created_at: "2026-12-12T11:00:00.000Z",
+    },
+    {
+      id: 1,
+      system: true,
+      body: "approved this merge request",
+      author: { username: "old" },
+      created_at: "2026-12-10T09:00:00.000Z",
+    },
+    {
+      id: 4,
+      system: false,
+      body: "approved this merge request",
+      author: { username: "fake" },
+      created_at: "2026-12-12T11:30:00.000Z",
+    },
+    {
+      id: 5,
+      system: true,
+      body: "assigned to @me",
+      author: { username: "artem" },
+      created_at: "2026-12-12T11:40:00.000Z",
+    },
+    {
+      id: 6,
+      system: true,
+      body: "approved this merge request",
+      author: { username: "me" },
+      created_at: "2026-12-12T11:50:00.000Z",
+    },
+  ];
+  const client = {
+    async getMergeRequestNotes({ mrIid }) {
+      assert.equal(mrIid, 7);
+      return notes;
+    },
+  };
+  const { daemon, sent } = makeDaemon({ client });
+  daemon.relevantMrDetails = new Map([[7, { title: "My MR", webUrl: "https://gitlab.example/mr/7" }]]);
+  daemon.approvalsSince = "2026-12-11T00:00:00.000Z";
+
+  await daemon.checkApprovals();
+  await daemon.deliverQueuedEvents();
+  await daemon.checkApprovals();
+  await daemon.deliverQueuedEvents();
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].split("<channel ").length - 1, 2, "one event per approval note");
+  assert.match(sent[0], /kind="approved"/);
+  assert.match(sent[0], /kind="unapproved"/);
+  assert.match(sent[0], /!7 approved by @artem: My MR/);
+  assert.match(sent[0], /!7 unapproved by @valentin: My MR/);
+  assert.ok(sent[0].includes("https://gitlab.example/mr/7#note_2"));
+  assert.ok(!sent[0].includes("fake"), "a human comment with the same text is not an approval");
+  assert.ok(!sent[0].includes("@old"), "an approval before the router started is not sent");
+  assert.ok(!sent[0].includes("@me"), "my own approval is not sent");
 });
