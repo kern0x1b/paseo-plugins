@@ -82,10 +82,6 @@ export class GitLabClient {
     });
   }
 
-  async markTodoDone(todoId) {
-    return await this.request(`todos/${todoId}/mark_as_done`, { method: "POST" });
-  }
-
   async markAllTodosDone() {
     return await this.request("todos/clear", { method: "POST" });
   }
@@ -142,11 +138,6 @@ export class GitLabClient {
     });
   }
 
-  async getPipeline({ projectId = this.defaultProjectId, pipelineId } = {}) {
-    const pid = encodeURIComponent(this.requireProjectId(projectId));
-    return await this.request(`projects/${pid}/pipelines/${pipelineId}`);
-  }
-
   async getMergeRequest({ projectId = this.defaultProjectId, mrIid } = {}) {
     const pid = encodeURIComponent(this.requireProjectId(projectId));
     return await this.request(`projects/${pid}/merge_requests/${mrIid}`);
@@ -156,34 +147,6 @@ export class GitLabClient {
     const pid = encodeURIComponent(this.requireProjectId(projectId));
     return await this.request(`projects/${pid}/merge_requests/${mrIid}/notes`, {
       params: { per_page: perPage, sort: "desc" },
-    });
-  }
-
-  async createMergeRequestNote({ projectId = this.defaultProjectId, mrIid, body } = {}) {
-    const pid = encodeURIComponent(this.requireProjectId(projectId));
-    return await this.request(`projects/${pid}/merge_requests/${mrIid}/notes`, {
-      method: "POST",
-      body: { body },
-    });
-  }
-
-  async getIssue({ projectId = this.defaultProjectId, issueIid } = {}) {
-    const pid = encodeURIComponent(this.requireProjectId(projectId));
-    return await this.request(`projects/${pid}/issues/${issueIid}`);
-  }
-
-  async getIssueNotes({ projectId = this.defaultProjectId, issueIid, perPage = 20 } = {}) {
-    const pid = encodeURIComponent(this.requireProjectId(projectId));
-    return await this.request(`projects/${pid}/issues/${issueIid}/notes`, {
-      params: { per_page: perPage, sort: "desc" },
-    });
-  }
-
-  async createIssueNote({ projectId = this.defaultProjectId, issueIid, body } = {}) {
-    const pid = encodeURIComponent(this.requireProjectId(projectId));
-    return await this.request(`projects/${pid}/issues/${issueIid}/notes`, {
-      method: "POST",
-      body: { body },
     });
   }
 

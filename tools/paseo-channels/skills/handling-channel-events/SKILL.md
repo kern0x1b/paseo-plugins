@@ -37,5 +37,5 @@ comment text
 - Check the claim against what it describes - the code, the pipeline log, the data - before acting on it.
 - Answer it directly, do the work in this session, or start an agent in a worktree with a narrow prompt; the
   project's own rules decide which and how.
-- Events are one-way: there is no reply tool. Reply with the platform's own tools (`glab`, the GitLab MCP tools, the
+- Events are one-way: there is no reply tool. Reply with the platform's own tools (`glab`, the
   `slack` CLI), and only after the user approved the exact text and target, unless the project's rules allow it.

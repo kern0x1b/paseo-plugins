@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The MCP mode (`gitlab mcp`, `server/router/mcp.js`) and the CLI commands that duplicated `glab` (`mr`, `mr-notes`, `mr-comment`, `issue`, `issue-notes`, `issue-comment`, `pipelines`, `api`, `todos`).
 - The `reply_action` field of events and snapshot items. Replies go through the platform's own tool, with the ids from the event meta.
 
 ### Changed

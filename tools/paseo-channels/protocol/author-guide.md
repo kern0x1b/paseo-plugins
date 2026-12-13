@@ -22,7 +22,6 @@ under `adapters` (default `["slack", "gitlab"]`).
 | `<name> snapshot [--since <iso>]`     | fleet     | Print what already waits on the user as one document (fleet-protocol.md, section 3). |
 | `<name> subscribe --agent <id> …`     | agents    | Route matching events to one agent instead of the receiver session.                  |
 | `<name> unsubscribe`, `subscriptions` | agents    | Remove and list subscriptions.                                                       |
-| `<name> mcp`                          | agents    | Stdio MCP server exposing the platform's tools.                                      |
 
 The reference adapters run the event router as the server part of a Paseo plugin (`index.server.ts`).
 `paseo plugin ls` shows its status and `paseo plugin logs <id>` its logs.

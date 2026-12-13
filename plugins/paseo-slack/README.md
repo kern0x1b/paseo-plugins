@@ -1,6 +1,6 @@
 # `paseo-slack` (`slack`)
 
-A mini Slack inside Paseo: Unified Slack CLI, Real-Time Inbound Event Router, and Model Context Protocol (MCP) Server designed for AI Agent Fleets running under **Paseo**, **Claude Code**, or **Antigravity**.
+A mini Slack inside Paseo: Unified Slack CLI and Real-Time Inbound Event Router designed for AI Agent Fleets running under **Paseo**, **Claude Code**, or **Antigravity**.
 
 Operates directly as your authentic Slack user identity with zero bot badges, supports all 200+ Slack Web API endpoints, and provides deterministic zero-cost event routing to prevent noise while never missing a message.
 
@@ -45,7 +45,6 @@ Operates directly as your authentic Slack user identity with zero bot badges, su
   - **Specific Route**: Worker agents subscribe to specific threads/channels via `slack subscribe`.
   - **Default Route**: All other incoming DMs and mentions route to the **receiver session agent**.
 - **Universal Slack API Access**: `slack api <method> [key=value...]` allows calling any of the 200+ Slack Web API endpoints.
-- **Built-in MCP Server**: `slack mcp` runs a standard stdio Model Context Protocol server exposing Slack tools directly to AI agents.
 - **Zero External Dependencies**: Pure modern Node.js 22+ ESM using native `fetch` and native `WebSocket`.
 
 ---
@@ -152,35 +151,6 @@ slack api users.info user=U12345678
 # Search files
 slack api search.files query="architecture" count=5
 ```
-
----
-
-## Running as MCP Server
-
-Add to your MCP configuration (Paseo, Claude Code, or Antigravity):
-
-```json
-{
-  "mcpServers": {
-    "slack": {
-      "command": "slack",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-Exposed MCP tools:
-
-- `slack_send_message`
-- `slack_get_history`
-- `slack_get_thread`
-- `slack_search`
-- `slack_add_reaction`
-- `slack_subscribe`
-- `slack_unsubscribe`
-- `slack_list_subscriptions`
-- `slack_call_api`
 
 ---
 

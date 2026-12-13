@@ -20,7 +20,6 @@ Comprehensive reference for the `slack` command-line utility.
 | `slack set-coordinator <id>`         | Set default Paseo receiver session agent                      | `slack set-coordinator afe3e85b-e376-4b7f-a10b`              |
 | `slack daemon status`                | Show a legacy background listener (router runs in the plugin) | `slack daemon status`                                        |
 | `slack daemon stop`                  | Stop a legacy background listener                             | `slack daemon stop`                                          |
-| `slack mcp`                          | Launch Model Context Protocol server over stdio               | `slack mcp`                                                  |
 | `slack api <method> [k=v...]`        | Call any raw Slack Web API endpoint                           | `slack api users.info user=U12345678`                        |
 | `slack config [k=v...]`              | View or update local configuration                            | `slack config`                                               |
 
@@ -172,23 +171,7 @@ The plugin router connects via WebSocket (Socket Mode) if `SLACK_APP_TOKEN` is p
 
 ---
 
-### 9. `slack mcp`
-
-Starts standard Model Context Protocol (MCP) server over stdin/stdout. Provides tool definitions:
-
-- `slack_send_message`
-- `slack_get_history`
-- `slack_get_thread`
-- `slack_search`
-- `slack_add_reaction`
-- `slack_subscribe`
-- `slack_unsubscribe`
-- `slack_list_subscriptions`
-- `slack_call_api`
-
----
-
-### 10. `slack api <method> [key=value...]`
+### 9. `slack api <method> [key=value...]`
 
 Executes any arbitrary Slack Web API method.
 

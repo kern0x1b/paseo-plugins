@@ -2,7 +2,6 @@
 
 import { SlackClient } from "../server/router/slack-client.js";
 import { SubscriptionRegistry } from "../server/router/subscriptions.js";
-import { McpServer } from "../server/router/mcp.js";
 import { SlackSnapshot } from "../server/router/snapshot.js";
 import { loadConfig, saveConfig, getConfigPath } from "../server/router/config.js";
 import { isDaemonRunning, isPidAlive, clearState } from "../server/router/daemon-state.js";
@@ -36,7 +35,7 @@ function parseFlags(rawArgs) {
 
 function printHelp() {
   console.log(`
-slack-agent-router (slack) - Unified Slack CLI, Real-Time Router & MCP Server for AI Fleets
+slack-agent-router (slack) - Unified Slack CLI & Real-Time Router for AI Fleets
 
 USAGE:
   slack <command> [arguments...] [options...]
@@ -76,7 +75,6 @@ COMMANDS:
   daemon stop                      Stop the running daemon (SIGTERM, waits for exit)
   daemon status                    Print daemon pid, running, startedAt, mode, last event time, events dispatched
 
-  mcp                              Run the stdio MCP server for Paseo / Claude / Antigravity
 
   api <method> [key=value...]      Call any Slack Web API method directly (e.g. users.info user=U123)
 
@@ -331,12 +329,6 @@ async function main() {
           "The event router runs inside Paseo as the slack plugin. Check it with 'paseo plugin ls' and 'paseo plugin logs slack'.",
         );
         process.exit(1);
-      }
-
-      case "mcp": {
-        const server = new McpServer({ client, registry });
-        server.startStdio();
-        break;
       }
 
       case "api": {
