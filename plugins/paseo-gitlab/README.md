@@ -35,7 +35,7 @@ nor a browser tab.
 - [Several GitLab accounts](#several-gitlab-accounts)
 - [Security](#security)
 - [How it is built](#how-it-is-built)
-- [CLI, Event Router & MCP Server](#cli-event-router--mcp-server)
+- [CLI & Event Router](#cli--event-router)
 - [Development](#development)
 
 ---
@@ -272,15 +272,14 @@ GraphQL mutations and **REST** (diffs, drafts, suggestions, pipelines, repositor
 tree, branches, uploads). Every RPC output is validated against its Zod schema, so
 a malformed response fails loudly instead of reaching the UI.
 
-## CLI, Event Router & MCP Server
+## CLI & Event Router
 
 The explorer UI and the event router are independent. Turn either off under **Settings → Plugins → GitLab → Features**; the other keeps working.
 
-Besides the UI, the plugin runs the event router inside Paseo, and the package ships a standalone CLI (`gitlab`) and a stdio Model Context Protocol (MCP) server for AI fleets:
+Besides the UI, the plugin runs the event router inside Paseo, and the package ships a small CLI (`gitlab`) for event routing. GitLab reads and writes go through `glab`:
 
 ```
-bin/gitlab.js        unified CLI entry point (gitlab mr, issue, todo, snapshot, mcp)
-server/router/mcp.js           MCP server exposing GitLab tools and subscriptions to agents
+bin/gitlab.js        CLI entry point (gitlab subscribe, snapshot, whoami, ...)
 server/event-router.ts starts the event router in the plugin's server part
 server/router/daemon.js event router: polls GitLab and sends one message per poll to Paseo agents
 server/router/subscriptions.js subscription registry with specificity routing for AI fleets
@@ -293,8 +292,6 @@ server/router/gitlab-client.js lightweight REST/GraphQL client reading token fro
 ```bash
 # Run CLI
 gitlab whoami
-gitlab todos
-gitlab mr 101
 gitlab snapshot                       # Everything waiting on you as paseo-channel/v1 JSON (for `channels sweep`)
 
 # Receiver session binding
@@ -302,8 +299,6 @@ gitlab set-coordinator <agent-id>     # Bind the receiver session agent ID
 gitlab unset-coordinator              # Clear the receiver session binding
 gitlab subscriptions                  # View active MR/issue subscriptions and the receiver session
 
-# Run MCP server
-gitlab mcp
 ```
 
 ### Configuration & Environment Variables
@@ -323,21 +318,6 @@ You can also view or set configuration directly via CLI:
 ./bin/gitlab.js config host="https://gitlab.example.com"
 ./bin/gitlab.js config token="glpat-..."
 ./bin/gitlab.js config defaultProjectId=123
-```
-
-### MCP Server Setup
-
-To expose GitLab tools and event routing to Claude Desktop, Paseo, Antigravity, or other MCP clients, add this to your MCP configuration:
-
-```json
-{
-  "mcpServers": {
-    "gitlab": {
-      "command": "node",
-      "args": ["/absolute/path/to/paseo-gitlab/bin/gitlab.js", "mcp"]
-    }
-  }
-}
 ```
 
 ## Development

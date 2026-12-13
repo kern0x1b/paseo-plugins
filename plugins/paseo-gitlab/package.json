@@ -1,7 +1,7 @@
 {
   "name": "paseo-gitlab",
   "version": "1.1.0",
-  "description": "A mini GitLab in Paseo: UI explorer plugin, CLI, real-time inbound event router, and MCP server for AI fleets.",
+  "description": "A mini GitLab in Paseo: UI explorer plugin, real-time inbound event router, and routing CLI for AI fleets.",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -35,8 +35,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/loader.mjs --test \"test/*.test.ts\" \"test-node/*.test.js\"",
     "start": "node ./bin/gitlab.js",
-    "daemon": "node ./bin/gitlab.js daemon",
-    "mcp": "node ./bin/gitlab.js mcp"
+    "daemon": "node ./bin/gitlab.js daemon"
   },
   "dependencies": {
     "paseo-fleet-kit": "*"
@@ -44,7 +43,6 @@
   "main": "server/router/index.js",
   "keywords": [
     "gitlab",
-    "mcp",
     "paseo",
     "ai-agents",
     "channel-routing",

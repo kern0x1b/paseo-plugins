@@ -16,7 +16,7 @@ the agent whose subscription matches it; everything else, and the router's own a
 | `ref`        | pipelines and pushes of that branch                           |
 | `author`     | events created by that user                                   |
 
-Subscribe with the `gitlab_subscribe` MCP tool or `gitlab subscribe --agent <agent-id> --mr <iid>`; list with
+Subscribe with `gitlab subscribe --agent <agent-id> --mr <iid>`; list with
 `gitlab_list_subscriptions`, remove with `gitlab_unsubscribe`. A subscription of an archived agent is dropped on the
 next event, and its events go back to the receiver.
 

@@ -6,8 +6,8 @@ to verify changes.
 
 ## What this is
 
-A standalone Slack CLI (`slack`), real-time event router (the server part of the `slack` Paseo
-plugin), and stdio Model Context Protocol (MCP) server (`slack mcp`) for AI fleets operating under
+A standalone Slack CLI (`slack`) and real-time event router (the server part of the `slack` Paseo
+plugin) for AI fleets operating under
 [Paseo](https://getpaseo.com), Claude Code, or Antigravity. It enables AI agents to
 interact with Slack workspaces using real user sessions or OAuth tokens, with zero-cost
 deterministic filtering and dual-route event dispatching.
@@ -21,7 +21,6 @@ deterministic filtering and dual-route event dispatching.
 | `server/router/daemon-state.js`    | Router health state persistence and legacy daemon PID tracking.                                |
 | `server/router/dispatcher.js`      | Dispatches events to Paseo agents via `paseo send` CLI invocations.                            |
 | `server/router/index.js`           | Package root export surface.                                                                   |
-| `server/router/mcp.js`             | Model Context Protocol (MCP) stdio server exposing Slack tools to AI agents.                   |
 | `server/router/slack-client.js`    | Slack Web API client supporting 200+ endpoints via native `fetch`.                             |
 | `server/router/socket-listener.js` | Real-time WebSocket connection (Socket Mode / user session), reconnect and DM catch-up.        |
 | `server/router/subscriptions.js`   | Fleet subscription registry matching inbound messages to agents.                               |

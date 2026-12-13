@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The MCP mode (`slack mcp`, `server/router/mcp.js`). `send`, `history`, `thread`, `search`, `react` and `api` stay.
 - The `reply_action` field of events and snapshot items. Replies go through the platform's own tool, with the ids from the event meta.
 
 - The polling fallback: a WebSocket that cannot connect is retried and alerted on, never replaced by polling DMs. A failed DM history read, an unreadable config file and a refused token at start now fail instead of being skipped.
